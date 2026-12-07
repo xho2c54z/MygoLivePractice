@@ -1,0 +1,46 @@
+#wotageiPanel {
+  position: fixed;
+  top: var(--wotagei-top, 86px);
+  right: 10px;
+  z-index: 6;
+  display: grid;
+  gap: 8px;
+  width: min(300px, calc(100% - 20px));
+  max-height: calc(100% - var(--wotagei-top, 86px) - var(--wotagei-bottom, 170px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #100c20ed;
+  font-size: 13px;
+}
+
+#wotageiPanel[hidden], body.hud1 #wotageiPanel, body.hud2 #wotageiPanel { display: none; }
+.wotagei-heading, .wotagei-fields, .wotagei-actions { display: flex; gap: 6px; align-items: center; }
+.wotagei-heading { justify-content: space-between; }
+.wotagei-heading h2 { font-size: 16px; margin: 0; }
+.wotagei-tempo { color: var(--cy); font-variant-numeric: tabular-nums; }
+.wotagei-tempo output { font-weight: 700; font-size: 18px; }
+.wotagei-fields { justify-content: space-between; flex-wrap: wrap; }
+.wotagei-fields label { display: flex; gap: 5px; align-items: center; }
+.wotagei-fields select, .wotagei-fields input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px;
+  background: #1b1530;
+}
+.wotagei-fields input { width: 4em; }
+.wotagei-actions { flex-wrap: wrap; }
+.wotagei-actions .b { font-size: 12px; padding: 6px 8px; }
+.wotagei-actions .b:disabled { opacity: .48; cursor: default; }
+.wotagei-note { color: var(--mute); margin: 0; font-size: 12px; }
+#wotageiCanvas {
+  display: block;
+  width: 100%;
+  max-height: 155px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #090819;
+}
+
