@@ -6,6 +6,7 @@ const TEMPO_HISTORY = 7;
 const BODY_SCALE = .59;
 const DEPTH = [0, 0, -.08, -.115, -.16, -.215, .025, .025, -.075, -.075, 0, 0];
 
+const toggle = document.querySelector('#wotageiToggle');
 const actions = document.querySelector('#wotageiActions');
 const buttons = [...actions.querySelectorAll('[data-technique]')];
 const tempo = document.querySelector('#wotageiTempo');
@@ -50,7 +51,8 @@ function updateActions() {
     button.setAttribute('aria-pressed', String(active?.id === id));
     button.classList.toggle('queued', queued === id);
   }
-  actions.setAttribute('aria-label', ja ? 'ヲタ芸' : '地下艺');
+  toggle.textContent = ja ? 'ヲタ芸' : '地下艺';
+  actions.setAttribute('aria-label', toggle.textContent);
   tempo.title = ja ? '振りで BPM 測定・押すとリセット' : '挥棒测 BPM，点此清空';
   tempo.textContent = (bpm === undefined ? '—' : bpm.toFixed(1)) + ' BPM';
   if (loadFailed) setStatus(ja ? '読込失敗・技を押して再試行' : '动作加载失败，点技名重试');
@@ -167,6 +169,10 @@ function pose(now, playerX, elevation, playerZ) {
 for (const button of buttons) {
   button.addEventListener('click', () => selectTechnique(button.dataset.technique));
 }
+toggle.addEventListener('click', () => {
+  actions.hidden = !actions.hidden;
+  toggle.setAttribute('aria-expanded', String(!actions.hidden));
+});
 tempo.addEventListener('click', () => {
   advance(performance.now());
   lastTap = undefined;

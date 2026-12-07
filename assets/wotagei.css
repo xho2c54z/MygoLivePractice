@@ -1,3 +1,15 @@
+.wotagei-shortcut {
+  display: inline-flex;
+  gap: 6px;
+}
+
+#chips #wotageiToggle[aria-expanded="true"] {
+  border-color: var(--cy);
+  color: var(--cy);
+}
+
+#wotageiActions[hidden] { display: none; }
+
 #wotageiActions {
   display: flex;
   flex-wrap: wrap;
