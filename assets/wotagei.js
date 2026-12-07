@@ -3,150 +3,129 @@ const DEFAULT_BEATS = 32;
 const MIN_INTERVAL = 60_000 / 300;
 const MAX_INTERVAL = 60_000 / 45;
 const TEMPO_HISTORY = 7;
+const BODY_SCALE = .59;
+const DEPTH = [0, 0, -.08, -.115, -.16, -.215, .025, .025, -.075, -.075, 0, 0];
 
-const panel = document.querySelector('#wotageiPanel');
-const toggle = document.querySelector('#wotageiToggle');
-const technique = document.querySelector('#wotageiTechnique');
-const beats = document.querySelector('#wotageiBeats');
+const actions = document.querySelector('#wotageiActions');
+const buttons = [...actions.querySelectorAll('[data-technique]')];
 const tempo = document.querySelector('#wotageiTempo');
-const preview = document.querySelector('#wotageiPreview');
-const sync = document.querySelector('#wotageiSync');
-const reset = document.querySelector('#wotageiReset');
+const beats = document.querySelector('#wotageiBeats');
 const status = document.querySelector('#wotageiStatus');
-const canvas = document.querySelector('#wotageiCanvas');
-const ctx = canvas.getContext('2d');
-
-const strings = {
-  title: ['地下艺', 'ヲタ芸'],
-  hint: ['用 R / U、屏幕挥棒键或手柄，每拍挥一次。', 'R / U、画面の振りボタン、またはゲームパッドで1拍ずつ振ります。'],
-  technique: ['动作', '技'],
-  cycle: ['每轮拍数', '1ループの拍数'],
-  preview: ['预览', 'プレビュー'],
-  pause: ['暂停', '一時停止'],
-  sync: ['下一拍开始', '次の拍から再生'],
-  cancel: ['取消等待', '待機を解除'],
-  reset: ['清空打拍', 'テンポをリセット'],
-  waiting: ['在下一次挥棒时起拍', '次の振りで再生を開始'],
-  measuring: ['挥棒至少三次测 BPM', '3回以上振って BPM を測定'],
-  ready: ['已测 BPM，可从下一次挥棒起拍', 'BPM 測定済み。次の振りから再生できます'],
-  playing: ['跟随挥棒 BPM', '振りの BPM に追従中'],
-  defaultTempo: ['以 160 BPM 预览', '160 BPM でプレビュー中'],
-  loading: ['正在读取骨架', '骨格データを読み込み中'],
-  failed: ['骨架读取失败，重新打开面板可重试', '読み込みに失敗しました。パネルを開き直すと再試行できます'],
-  reference: ['±8% DTW 对齐 · {n} 段中位骨架', '±8% DTW 整列 · {n} サンプルの中央値'],
+const names = {
   raisnake: ['雷蛇', '雷蛇'],
   longmao: ['龙茅', '龍茅'],
   muramasa: ['村正', '村正'],
   romance: ['罗曼斯', 'ロマンス'],
 };
-
-const bones = [[0, 1], [0, 2], [2, 4], [1, 3], [3, 5], [0, 6], [1, 7],
-  [6, 7], [6, 8], [8, 10], [7, 9], [9, 11]];
-const labels = document.querySelectorAll('[data-wotagei-text]');
-const reference = document.querySelector('#wotageiReference');
 let poses;
-let state = 'loading';
+let loading;
+let loadFailed = false;
+let requested;
+let active;
+let queued;
+let elapsedBeats = 0;
+let lastUpdate = 0;
+let cycleBeats = DEFAULT_BEATS;
 let lastTap;
 let bpm;
-let intervals = [];
-let playing = false;
-let armed = false;
-let phase = 0;
-let previousTime;
-let animation;
-let cycleLength = DEFAULT_BEATS;
+const intervals = [];
 
-beats.value = DEFAULT_BEATS;
-
-function tr(key) {
-  return strings[key][document.documentElement.lang === 'ja' ? 1 : 0];
+function japanese() {
+  return document.documentElement.lang === 'ja';
 }
 
-function updateLabels() {
-  for (const label of labels) label.textContent = tr(label.dataset.wotageiText);
-  for (const option of technique.options) option.textContent = tr(option.value);
-  const measured = bpm !== undefined;
-  tempo.value = measured ? bpm.toFixed(1) : '–';
-  preview.textContent = tr(playing ? 'pause' : 'preview');
-  sync.textContent = tr(armed ? 'cancel' : 'sync');
-  preview.disabled = !poses;
-  sync.disabled = !poses || !measured;
-  status.textContent = tr(poses ? (
-    armed ? 'waiting' : playing ? (measured ? 'playing' : 'defaultTempo') : measured ? 'ready' : 'measuring'
-  ) : state);
-  reference.textContent = poses ? tr('reference').replace('{n}', poses[technique.value].samples) : '';
+function name(id) {
+  return names[id][japanese() ? 1 : 0];
 }
 
-function draw() {
-  if (!poses) return;
-  const { frames } = poses[technique.value];
-  const frame = phase * (frames.length - 1);
-  const first = frames[Math.floor(frame)];
-  const next = frames[Math.ceil(frame)];
-  const weight = frame % 1;
-  const points = first.map((point, joint) => {
-    const end = next[joint];
-    if (!point || !end) return null;
-    const [x, y] = point.map((axis, i) => axis + (end[i] - axis) * weight);
-    return [canvas.width / 2 + x * 51, 117 + y * 51];
-  });
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.lineWidth = 3;
-  ctx.lineCap = 'round';
-  for (const [a, b] of bones) {
-    if (!points[a] || !points[b]) continue;
-    ctx.strokeStyle = b === 2 || b === 4 ? '#80ddff' : b === 3 || b === 5 ? '#ff9ab0' : '#b8bfd6';
-    ctx.beginPath();
-    ctx.moveTo(...points[a]);
-    ctx.lineTo(...points[b]);
-    ctx.stroke();
+function setStatus(message) {
+  if (status.value !== message) status.value = message;
+}
+
+function updateActions() {
+  const ja = japanese();
+  for (const button of buttons) {
+    const id = button.dataset.technique;
+    button.textContent = name(id);
+    button.setAttribute('aria-pressed', String(active?.id === id));
+    button.classList.toggle('queued', queued === id);
   }
-  for (const point of points) {
-    if (!point) continue;
-    ctx.fillStyle = '#f4f4ff';
-    ctx.beginPath();
-    ctx.arc(...point, 2.5, 0, 2 * Math.PI);
-    ctx.fill();
-  }
-  ctx.fillStyle = '#453b5d';
-  ctx.fillRect(0, canvas.height - 3, canvas.width, 3);
-  ctx.fillStyle = '#ff9ab0';
-  ctx.fillRect(0, canvas.height - 3, canvas.width * phase, 3);
+  actions.setAttribute('aria-label', ja ? 'ヲタ芸' : '地下艺');
+  tempo.title = ja ? '振りで BPM 測定・押すとリセット' : '挥棒测 BPM，点此清空';
+  tempo.textContent = (bpm === undefined ? '—' : bpm.toFixed(1)) + ' BPM';
+  if (loadFailed) setStatus(ja ? '読込失敗・技を押して再試行' : '动作加载失败，点技名重试');
+  else if (requested) setStatus(ja ? '読み込み中' : '加载中');
+  else if (queued) setStatus((ja ? '次 ' : '接 ') + name(queued));
+  else if (active) setStatus((ja ? '再生中 ' : '正在打 ') + name(active.id));
+  else setStatus('');
+}
+
+function start(id) {
+  active = { id, frames: poses[id].frames, beats: cycleBeats };
 }
 
 function advance(now) {
-  if (!playing || now < previousTime) return;
-  phase = (phase + (now - previousTime) * (bpm ?? DEFAULT_BPM) / (60_000 * cycleLength)) % 1;
-  previousTime = now;
+  if (!active || now <= lastUpdate) return;
+  elapsedBeats += (now - lastUpdate) * (bpm ?? DEFAULT_BPM) / 60_000;
+  lastUpdate = now;
+  if (elapsedBeats < active.beats) return;
+
+  elapsedBeats -= active.beats;
+  active = undefined;
+  if (queued) {
+    start(queued);
+    queued = undefined;
+    if (elapsedBeats >= active.beats) active = undefined;
+  }
+  updateActions();
 }
 
-function tick(now) {
-  advance(now);
-  draw();
-  animation = requestAnimationFrame(tick);
+async function loadPoses() {
+  try {
+    const response = await fetch(new URL('./wotagei-poses.json?v=2', import.meta.url));
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    poses = (await response.json()).techniques;
+    const id = requested;
+    requested = undefined;
+    if (id) selectTechnique(id);
+  } catch (error) {
+    requested = undefined;
+    queued = undefined;
+    loadFailed = true;
+    console.error('Wotagei motion:', error);
+  } finally {
+    loading = undefined;
+    updateActions();
+  }
 }
 
-function play(now) {
-  cancelAnimationFrame(animation);
-  playing = true;
-  previousTime = now;
-  animation = requestAnimationFrame(tick);
-}
-
-function pause() {
-  playing = false;
-  cancelAnimationFrame(animation);
+function selectTechnique(id) {
+  if (!poses) {
+    if (requested) queued = id;
+    else requested = id;
+    loadFailed = false;
+    loading ??= loadPoses();
+  } else {
+    const now = performance.now();
+    advance(now);
+    if (active) {
+      queued = id;
+    } else {
+      elapsedBeats = 0;
+      lastUpdate = now;
+      start(id);
+    }
+  }
+  updateActions();
 }
 
 function acceptTap(now) {
-  if (panel.hidden) return;
   const interval = now - (lastTap ?? -Infinity);
   if (interval < MIN_INTERVAL) return;
-
   advance(now);
   lastTap = now;
   if (interval > MAX_INTERVAL) {
-    intervals = [];
+    intervals.length = 0;
   } else {
     intervals.push(interval);
     if (intervals.length > TEMPO_HISTORY) intervals.shift();
@@ -156,86 +135,51 @@ function acceptTap(now) {
       bpm = 60_000 / period;
     }
   }
-
-  if (armed) {
-    armed = false;
-    phase = 0;
-    draw();
-    play(now);
-  }
-  updateLabels();
+  updateActions();
 }
 
-async function loadPoses() {
-  state = 'loading';
-  updateLabels();
-  try {
-    const response = await fetch(new URL('./wotagei-poses.json', import.meta.url));
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    poses = data.techniques;
-    draw();
-  } catch (error) {
-    poses = undefined;
-    state = 'failed';
-    console.error('Wotagei skeletons:', error);
-  }
-  updateLabels();
+function midpoint(a, b) {
+  return a.map((value, axis) => (value + b[axis]) * .5);
 }
 
-let loading;
-toggle.addEventListener('click', () => {
-  panel.hidden = !panel.hidden;
-  toggle.setAttribute('aria-expanded', String(!panel.hidden));
-  if (panel.hidden) {
-    armed = false;
-    pause();
-  } else if (!poses && !loading) {
-    loading = loadPoses().finally(() => { loading = undefined; });
-  }
-  updateLabels();
-});
-preview.addEventListener('click', () => {
-  armed = false;
-  if (playing) pause();
-  else play(performance.now());
-  updateLabels();
-});
-sync.addEventListener('click', () => {
-  armed = !armed;
-  if (armed) pause();
-  updateLabels();
-});
-reset.addEventListener('click', () => {
-  armed = false;
+// COCO image coordinates are front-facing and y-down. Map to the player
+// facing the stage and ground the lower ankle. Depth is a fixed rig offset.
+function pose(now, playerX, elevation, playerZ) {
+  advance(now);
+  if (!active) return null;
+
+  const { frames, beats: length } = active;
+  const frame = elapsedBeats / length * (frames.length - 1);
+  const first = frames[Math.floor(frame)];
+  const next = frames[Math.ceil(frame)];
+  const weight = frame % 1;
+  const positions = first.map((point, joint) =>
+    point.map((value, axis) => value + (next[joint][axis] - value) * weight));
+  const heel = Math.max(positions[10][1], positions[11][1]);
+  const points = positions.map(([x, y], joint) => [
+    playerX - x * BODY_SCALE,
+    elevation + .05 + (heel - y) * BODY_SCALE,
+    playerZ + DEPTH[joint],
+  ]);
+  return { points, hip: midpoint(points[6], points[7]), chest: midpoint(points[0], points[1]) };
+}
+
+for (const button of buttons) {
+  button.addEventListener('click', () => selectTechnique(button.dataset.technique));
+}
+tempo.addEventListener('click', () => {
   advance(performance.now());
-  intervals = [];
-  bpm = undefined;
   lastTap = undefined;
-  updateLabels();
-});
-technique.addEventListener('change', () => {
-  phase = 0;
-  previousTime = performance.now();
-  draw();
-  updateLabels();
+  bpm = undefined;
+  intervals.length = 0;
+  updateActions();
 });
 beats.addEventListener('change', () => {
-  advance(performance.now());
-  cycleLength = beats.value === '' ? DEFAULT_BEATS : Math.round(Math.max(1, Math.min(128, beats.valueAsNumber)));
-  beats.value = cycleLength;
+  cycleBeats = beats.value === '' ? DEFAULT_BEATS : Math.round(Math.max(1, Math.min(128, beats.valueAsNumber)));
+  beats.value = cycleBeats;
 });
 window.addEventListener('mygo:swing', event => acceptTap(event.detail));
-window.addEventListener('langchange', updateLabels);
-
-const toolbar = document.querySelector('#bar');
-const controls = document.querySelector('#pad');
-function fitPanel() {
-  panel.style.setProperty('--wotagei-top', `${Math.ceil(toolbar.getBoundingClientRect().bottom) + 8}px`);
-  panel.style.setProperty('--wotagei-bottom', `${Math.ceil(controls.getBoundingClientRect().height) + 8}px`);
-}
-const layout = new ResizeObserver(fitPanel);
-layout.observe(toolbar);
-layout.observe(controls);
-fitPanel();
-updateLabels();
+window.addEventListener('langchange', updateActions);
+window.mygoWotagei = { pose };
+beats.value = DEFAULT_BEATS;
+updateActions();
