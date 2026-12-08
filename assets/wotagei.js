@@ -61,7 +61,7 @@ function updateActions() {
   tempo.textContent = bpm + ' BPM';
   beats.value = active ? active.beats + ' 拍' : '— 拍';
   if (loadFailed) setStatus(ja ? '読込失敗・開き直して再試行' : '动作加载失败，重新打开可重试');
-  else if (loading) setStatus(ja ? '読み込み中' : '加载中');
+  else if (requested) setStatus(ja ? '読み込み中' : '加载中');
   else if (queued) setStatus((ja ? '次 ' : '接 ') + name(queued));
   else if (active) setStatus((ja ? '再生中 ' : '正在打 ') + name(active.id));
   else setStatus('');
@@ -95,7 +95,7 @@ function advance(now) {
 
 async function loadPoses() {
   try {
-    const response = await fetch(new URL('./wotagei-poses.json?v=7', import.meta.url));
+    const response = await fetch(new URL('./wotagei-public-poses.json', import.meta.url));
     if (!response.ok) throw new Error('HTTP ' + response.status);
     poses = (await response.json()).techniques;
     for (const [id, motion] of Object.entries(poses)) {
@@ -246,6 +246,7 @@ actions.addEventListener('click', event => {
 toggle.addEventListener('click', () => {
   actions.hidden = !actions.hidden;
   toggle.setAttribute('aria-expanded', String(!actions.hidden));
+  if (!actions.hidden) ensurePoses();
 });
 tempo.addEventListener('click', () => {
   advance(performance.now());
@@ -268,3 +269,4 @@ window.addEventListener('mygo:stage-tempo', ({detail}) => {
 window.addEventListener('langchange', updateActions);
 window.mygoWotagei = { pose };
 updateActions();
+ensurePoses();
