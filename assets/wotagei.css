@@ -8,8 +8,11 @@
   color: var(--cy);
 }
 
-#wotageiActions[hidden] { display: none; }
-#wotageiBpmHint[hidden] { display: none; }
+#wotageiActions[hidden],
+#wotageiBpmHint[hidden],
+#wotageiCustomPads[hidden] {
+  display: none;
+}
 
 #wotageiActions {
   display: flex;
@@ -42,6 +45,13 @@
   color: #110a17;
   background: var(--hot);
   border-color: var(--hot);
+}
+
+#wotageiActions #wotageiCustomToggle[aria-pressed="true"] {
+  color: #06121a;
+  background: var(--cy);
+  border-color: #cbeaff;
+  box-shadow: 0 0 12px rgba(119, 187, 221, .35);
 }
 
 #wotageiActions .queued {
@@ -82,6 +92,162 @@
 }
 
 #wotageiStatus:empty { display: none; }
+
+body.wotagei-custom #big,
+body.wotagei-custom #cKata,
+body.wotagei-custom #chips > :not(#cPenL):not(#cPenR):not(#cPenCol):not(.wotagei-shortcut) {
+  display: none;
+}
+
+body.wotagei-custom #pad {
+  left: 50%;
+  right: auto;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  margin: 0;
+  padding: 6px 8px max(16px, calc(env(safe-area-inset-bottom, 0px) + 8px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+body.wotagei-custom #chips,
+body.wotagei-custom #wotageiActions {
+  pointer-events: auto;
+}
+
+#wotageiCustomPads {
+  --wotagei-safe-l: max(22px, calc(env(safe-area-inset-left, 0px) + 18px));
+  --wotagei-safe-r: max(22px, calc(env(safe-area-inset-right, 0px) + 18px));
+  --wotagei-safe-b: max(24px, calc(env(safe-area-inset-bottom, 0px) + 18px));
+  position: fixed;
+  left: var(--wotagei-safe-l);
+  right: var(--wotagei-safe-r);
+  bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 96px);
+  height: clamp(136px, 31dvh, 250px);
+  max-height: calc(52dvh - 54px);
+  z-index: 4;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.wotagei-pad {
+  position: relative;
+  overflow: hidden;
+  border: 1.5px dashed rgba(155, 205, 235, .36);
+  border-radius: 18px;
+  background: radial-gradient(circle at 50% 50%, rgba(119, 187, 221, .09), rgba(8, 15, 28, .24));
+  pointer-events: auto;
+  touch-action: none;
+  transition: border-color .14s, box-shadow .14s, opacity .14s;
+}
+
+.wotagei-pad::before,
+.wotagei-pad::after {
+  content: "";
+  position: absolute;
+  background: rgba(155, 205, 235, .11);
+  pointer-events: none;
+}
+
+.wotagei-pad::before {
+  left: 14px;
+  right: 14px;
+  top: 50%;
+  height: 1px;
+}
+
+.wotagei-pad::after {
+  top: 14px;
+  bottom: 14px;
+  left: 50%;
+  width: 1px;
+}
+
+.wotagei-pad.active {
+  border-style: solid;
+  border-color: rgba(119, 187, 221, .86);
+  box-shadow: 0 0 18px rgba(119, 187, 221, .22), inset 0 0 22px rgba(119, 187, 221, .12);
+}
+
+.wotagei-pad-label {
+  position: absolute;
+  top: 9px;
+  left: 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: rgba(215, 236, 255, .62);
+  pointer-events: none;
+}
+
+#wotageiPadR .wotagei-pad-label {
+  left: auto;
+  right: 12px;
+}
+
+.wotagei-pad-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border: 2px solid #eef8ff;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(119, 187, 221, .85), rgba(119, 187, 221, .15));
+  box-shadow: 0 0 14px rgba(119, 187, 221, .75);
+  opacity: 0;
+  transform: scale(.65);
+  transition: opacity .12s, transform .12s;
+  pointer-events: none;
+}
+
+.wotagei-pad.active .wotagei-pad-dot {
+  opacity: 1;
+  transform: scale(1);
+}
+
+#wotageiCustomPads.waiting .wotagei-pad {
+  opacity: .42;
+  border-style: dotted;
+}
+
+body.hud1 #wotageiCustomPads .wotagei-pad,
+body.hud2 #wotageiCustomPads .wotagei-pad {
+  opacity: .14;
+  background: transparent;
+}
+
+@media (min-width: 760px) {
+  body.wotagei-custom #pad {
+    max-width: 348px;
+  }
+
+  #wotageiCustomPads {
+    inset: 0;
+    height: auto;
+    max-height: none;
+    display: block;
+  }
+
+  #wotageiCustomPads .wotagei-pad {
+    position: absolute;
+    bottom: var(--wotagei-safe-b);
+    width: clamp(150px, calc((100vw - 418px) / 2), 296px);
+    height: clamp(134px, 40dvh, 260px);
+    max-height: calc(56dvh - 20px);
+  }
+
+  #wotageiPadL {
+    left: max(28px, calc(env(safe-area-inset-left, 0px) + 20px), 3.2vw);
+  }
+
+  #wotageiPadR {
+    right: max(28px, calc(env(safe-area-inset-right, 0px) + 20px), 3.2vw);
+  }
+}
 
 @media (max-width: 440px) {
   #wotageiStatus:not(:empty) { flex: 1 0 100%; text-align: center; }

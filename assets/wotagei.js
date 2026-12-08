@@ -4,6 +4,7 @@ const TEMPO_HISTORY = 7;
 const HINT_KEY = 'mygo.wotagei.bpm-hint-seen';
 const BODY_SCALE = .59;
 const DEPTH = [0, 0, -.08, -.115, -.16, -.215, .025, .025, -.075, -.075, 0, 0];
+const PAD_INSET = 14;
 
 const toggle = document.querySelector('#wotageiToggle');
 const actions = document.querySelector('#wotageiActions');
@@ -11,6 +12,10 @@ const hint = document.querySelector('#wotageiBpmHint');
 const tempo = document.querySelector('#wotageiTempo');
 const beats = document.querySelector('#wotageiBeats');
 const status = document.querySelector('#wotageiStatus');
+const customToggle = document.querySelector('#wotageiCustomToggle');
+const customPads = document.querySelector('#wotageiCustomPads');
+const padL = document.querySelector('#wotageiPadL');
+const padR = document.querySelector('#wotageiPadR');
 const names = {
   raisnake: ['雷蛇', '雷蛇'],
   longmao: ['龙茅', '龍茅'],
@@ -23,8 +28,10 @@ let loadFailed = false;
 let requested;
 let active;
 let queued;
+let customMode = false;
 let elapsedBeats = 0;
 let lastUpdate = 0;
+let lastFreeUpdate = 0;
 let lastTap;
 const stageTempo = window.mygoStageTempo;
 let bpm = stageTempo.read();
@@ -32,9 +39,25 @@ let tempoEntered = false;
 let hintSeen = false;
 try { hintSeen = localStorage.getItem(HINT_KEY) === '1'; } catch {}
 const intervals = [];
+const bodyState = {
+  stance: 0,
+  leanX: 0,
+  leanVelX: 0,
+  riseY: 0,
+  riseVelY: 0,
+  shTilt: 0,
+  yaw: 0,
+  camScale: 1,
+};
+const leftHand = createHand(-1, padL);
+const rightHand = createHand(1, padR);
 
 function japanese() {
   return document.documentElement.lang === 'ja';
+}
+
+function customOpen() {
+  return !actions.hidden && customMode;
 }
 
 function name(id) {
@@ -45,8 +68,106 @@ function setStatus(message) {
   if (status.value !== message) status.value = message;
 }
 
+function createHand(side, pad) {
+  const dot = pad?.querySelector('.wotagei-pad-dot');
+  const label = pad?.querySelector('.wotagei-pad-label');
+  const hand = {
+    side,
+    pad,
+    dot,
+    label,
+    pointerId: null,
+    pressed: false,
+    rawU: 0,
+    rawV: 0,
+    u: 0,
+    v: 0,
+    velU: 0,
+    velV: 0,
+    w: 0,
+    rx: side * .02,
+    ry: .02,
+    rz: -.28,
+    px: side * .82,
+    py: -.92,
+    pz: .12,
+    release: undefined,
+  };
+  if (!pad) return hand;
+
+  const updateFromEvent = event => {
+    const rect = pad.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const insetX = Math.min(PAD_INSET, rect.width * .2);
+    const insetY = Math.min(PAD_INSET, rect.height * .2);
+    const spanX = Math.max(1, rect.width - insetX * 2);
+    const spanY = Math.max(1, rect.height - insetY * 2);
+    const nx = Math.max(0, Math.min(1, (event.clientX - rect.left - insetX) / spanX));
+    const ny = Math.max(0, Math.min(1, (event.clientY - rect.top - insetY) / spanY));
+    hand.rawU = nx * 2 - 1;
+    hand.rawV = 1 - ny * 2;
+    if (dot) {
+      const px = Math.max(14, Math.min(rect.width - 14, event.clientX - rect.left));
+      const py = Math.max(14, Math.min(rect.height - 14, event.clientY - rect.top));
+      dot.style.left = px + 'px';
+      dot.style.top = py + 'px';
+    }
+  };
+
+  const release = pointerId => {
+    if (hand.pointerId === null) return;
+    if (pointerId !== undefined && pointerId !== hand.pointerId) return;
+    const id = hand.pointerId;
+    hand.pointerId = null;
+    hand.pressed = false;
+    pad.classList.remove('active');
+    try {
+      if (pad.hasPointerCapture(id)) pad.releasePointerCapture(id);
+    } catch {}
+  };
+
+  hand.release = () => release();
+
+  pad.addEventListener('pointerdown', event => {
+    if (!customOpen()) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (hand.pointerId !== null && hand.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    hand.pointerId = event.pointerId;
+    hand.pressed = true;
+    pad.classList.add('active');
+    try { pad.setPointerCapture(event.pointerId); } catch {}
+    updateFromEvent(event);
+  });
+
+  pad.addEventListener('pointermove', event => {
+    if (event.pointerId !== hand.pointerId) return;
+    event.preventDefault();
+    updateFromEvent(event);
+  });
+
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    pad.addEventListener(type, event => release(event.pointerId));
+  }
+  pad.addEventListener('contextmenu', event => event.preventDefault());
+  return hand;
+}
+
+function releaseAllHands() {
+  leftHand.release?.();
+  rightHand.release?.();
+}
+
+function setCustomMode(next) {
+  const enabled = Boolean(next) && !actions.hidden;
+  customMode = enabled;
+  if (!enabled) releaseAllHands();
+  updateActions();
+}
+
 function updateActions() {
   const ja = japanese();
+  const open = customOpen();
   for (const button of actions.querySelectorAll('[data-technique]')) {
     const id = button.dataset.technique;
     button.textContent = name(id);
@@ -55,6 +176,18 @@ function updateActions() {
   }
   toggle.textContent = ja ? 'ヲタ芸' : '地下艺';
   actions.setAttribute('aria-label', toggle.textContent);
+  if (customToggle) {
+    customToggle.textContent = ja ? '自由操作' : '自定义';
+    customToggle.setAttribute('aria-pressed', String(open));
+  }
+  document.body.classList.toggle('wotagei-custom', open);
+  if (customPads) {
+    customPads.hidden = !open;
+    customPads.classList.toggle('waiting', Boolean(active || requested));
+    customPads.setAttribute('aria-label', ja ? 'ヲタ芸自由操作エリア' : '自定义地下艺操控区');
+  }
+  if (leftHand.label) leftHand.label.textContent = '左手';
+  if (rightHand.label) rightHand.label.textContent = '右手';
   const hintText = ja ? '振り・指差し・ジャンプを拍に合わせて3回入力すると BPM を測れます。' : '跟着节拍挥棒、指推或按 JUMP，至少三拍就能测出 BPM。';
   if (hint.textContent !== hintText) hint.textContent = hintText;
   tempo.title = ja ? '振り・指差し・ジャンプで BPM 測定／押すとリセット' : '挥棒、指推或跳跃测 BPM，点此清空打拍记录';
@@ -217,11 +350,161 @@ function turnAngle(frames, frame) {
   return Math.acos(Math.max(-1, Math.min(1, width / .32)));
 }
 
+function resetFreeState(now) {
+  leftHand.w = 0;
+  leftHand.velU = 0;
+  leftHand.velV = 0;
+  rightHand.w = 0;
+  rightHand.velU = 0;
+  rightHand.velV = 0;
+  bodyState.stance = 0;
+  bodyState.leanX = 0;
+  bodyState.leanVelX = 0;
+  bodyState.riseY = 0;
+  bodyState.riseVelY = 0;
+  bodyState.shTilt = 0;
+  bodyState.yaw = 0;
+  lastFreeUpdate = now;
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function stepFreeHand(hand, allowControl, dt) {
+  const engaged = allowControl && hand.pressed;
+  if (engaged) {
+    if (hand.w < .02) {
+      hand.u = hand.rawU;
+      hand.v = hand.rawV;
+      hand.velU = 0;
+      hand.velV = 0;
+    } else {
+      const prevU = hand.u;
+      const prevV = hand.v;
+      const follow = 1 - Math.exp(-32 * dt);
+      hand.u += (hand.rawU - hand.u) * follow;
+      hand.v += (hand.rawV - hand.v) * follow;
+      const invDt = 1 / Math.max(.004, dt);
+      const instVelU = clamp((hand.u - prevU) * invDt, -14, 14);
+      const instVelV = clamp((hand.v - prevV) * invDt, -14, 14);
+      const velFollow = 1 - Math.exp(-22 * dt);
+      hand.velU += (instVelU - hand.velU) * velFollow;
+      hand.velV += (instVelV - hand.velV) * velFollow;
+    }
+    hand.w += (1 - hand.w) * (1 - Math.exp(-18 * dt));
+    if (hand.w > .999) hand.w = 1;
+  } else {
+    const velDecay = 1 - Math.exp(-14 * dt);
+    hand.velU += (0 - hand.velU) * velDecay;
+    hand.velV += (0 - hand.velV) * velDecay;
+    if (hand.w > 0) {
+      hand.w += (0 - hand.w) * (1 - Math.exp(-10.5 * dt));
+      if (hand.w < .002) hand.w = 0;
+    }
+  }
+  if (hand.w <= 0) return;
+
+  const { side, u, v } = hand;
+  const rx = side * .02 + .66 * u;
+  const ry = .04 + .62 * v;
+  const planar = Math.min(1, Math.hypot(rx, ry) / .66);
+  const cross = clamp((-side * rx) / .48, 0, 1);
+  const high = clamp(ry / .64, 0, 1);
+  hand.rx = rx;
+  hand.ry = ry;
+  hand.rz = -(.16 + .16 * (1 - planar * .78) + .09 * cross + (side > 0 ? .055 : 0));
+  hand.px = side * (.82 - .52 * cross);
+  hand.py = -.92 + .36 * high;
+  hand.pz = .12 - .32 * high - .78 * cross;
+}
+
+function freePose(now, beatPhase = 0, isFpp = false) {
+  const dt = lastFreeUpdate > 0 && now > lastFreeUpdate
+    ? Math.min(.05, (now - lastFreeUpdate) / 1000)
+    : 1 / 60;
+  lastFreeUpdate = now;
+  const allowControl = customOpen() && !active && !requested;
+  stepFreeHand(leftHand, allowControl, dt);
+  stepFreeHand(rightHand, allowControl, dt);
+
+  const act = Math.max(leftHand.w, rightHand.w);
+  const settled = act <= 0
+    && bodyState.stance < .002
+    && Math.abs(bodyState.leanX) < .001
+    && Math.abs(bodyState.leanVelX) < .005
+    && Math.abs(bodyState.riseY) < .001
+    && Math.abs(bodyState.riseVelY) < .005
+    && Math.abs(bodyState.shTilt) < .001
+    && Math.abs(bodyState.yaw) < .001;
+  if (settled) {
+    resetFreeState(now);
+    return null;
+  }
+
+  const targetCamScale = isFpp ? .22 : 1;
+  bodyState.camScale += (targetCamScale - bodyState.camScale) * (1 - Math.exp(-10 * dt));
+  const cam = bodyState.camScale;
+
+  const stanceRate = act > bodyState.stance ? 11.5 : 8.5;
+  bodyState.stance += (act - bodyState.stance) * (1 - Math.exp(-stanceRate * dt));
+  const sEff = bodyState.stance * cam;
+
+  const sumW = leftHand.w + rightHand.w;
+  const avgU = sumW > .01 ? (leftHand.u * leftHand.w + rightHand.u * rightHand.w) / sumW : 0;
+  const avgV = sumW > .01 ? (leftHand.v * leftHand.w + rightHand.v * rightHand.w) / sumW : 0;
+  const avgVelU = sumW > .01 ? (leftHand.velU * leftHand.w + rightHand.velU * rightHand.w) / sumW : 0;
+  const avgVelV = sumW > .01 ? (leftHand.velV * leftHand.w + rightHand.velV * rightHand.w) / sumW : 0;
+
+  const targetLeanX = clamp((avgU * .31 + avgVelU * .024) * act, -.38, .38) * cam;
+  bodyState.leanVelX += (240 * (targetLeanX - bodyState.leanX) - 22.3 * bodyState.leanVelX) * dt;
+  bodyState.leanX = clamp(bodyState.leanX + bodyState.leanVelX * dt, -.42, .42);
+
+  const rawPitchY = avgV >= 0 ? avgV * .11 : avgV * .16;
+  const targetRiseY = clamp((rawPitchY + avgVelV * .014) * act, -.20, .15) * cam;
+  bodyState.riseVelY += (210 * (targetRiseY - bodyState.riseY) - 21 * bodyState.riseVelY) * dt;
+  bodyState.riseY = clamp(bodyState.riseY + bodyState.riseVelY * dt, -.22, .17);
+
+  const spineLean = bodyState.leanX * .66;
+  const vDiff = rightHand.v * rightHand.w - leftHand.v * leftHand.w;
+  const targetTilt = clamp(-spineLean * .36 + vDiff * .052 * act * cam, -.17, .17);
+  bodyState.shTilt += (targetTilt - bodyState.shTilt) * (1 - Math.exp(-18 * dt));
+
+  const crossL = leftHand.w * Math.max(0, leftHand.u);
+  const crossR = rightHand.w * Math.max(0, -rightHand.u);
+  const targetYaw = clamp(-bodyState.leanX * .58 + (crossR - crossL) * .15 * cam, -.30, .30);
+  bodyState.yaw += (targetYaw - bodyState.yaw) * (1 - Math.exp(-16 * dt));
+
+  const phase = ((beatPhase % 1) + 1) % 1;
+  const bounce = -.044 * Math.pow(.5 - .5 * Math.cos(phase * Math.PI * 2), 1.35) * sEff;
+  const pitchZ = bodyState.riseY < 0 ? bodyState.riseY * .42 : bodyState.riseY * .15;
+
+  return {
+    hipX: bodyState.leanX * .34,
+    hipY: -.21 * sEff + bodyState.riseY * .38 + bounce,
+    hipZ: .12 * sEff,
+    chestX: bodyState.leanX,
+    chestY: -.19 * sEff + bodyState.riseY + bounce * .92,
+    chestZ: .11 * sEff + pitchZ,
+    yaw: bodyState.yaw,
+    shTilt: bodyState.shTilt,
+    stanceW: .39 * sEff,
+    hipW: .045 * sEff,
+    footZ: .11 * sEff,
+    kneeOut: .72 * sEff,
+    kneeUp: .12 * sEff,
+    footTurn: .28 * sEff,
+    left: leftHand,
+    right: rightHand,
+  };
+}
+
 // Preserve each joint's projected trajectory. The lower ankle anchors the plane;
 // only the Indian dance uses an estimated yaw to orient the stage rig.
 function pose(now, playerX, elevation, playerZ) {
   advance(now);
   if (!active) return null;
+  resetFreeState(now);
   const { frames, beats: length, turns } = active;
   const frame = elapsedBeats / length * (frames.length - 1);
   const first = frames[Math.floor(frame)], next = frames[Math.ceil(frame)];
@@ -243,16 +526,27 @@ actions.addEventListener('click', event => {
   if (!button) return;
   selectTechnique(button.dataset.technique);
 });
+customToggle?.addEventListener('click', () => {
+  setCustomMode(!customMode);
+});
 toggle.addEventListener('click', () => {
   actions.hidden = !actions.hidden;
   toggle.setAttribute('aria-expanded', String(!actions.hidden));
-  if (!actions.hidden) ensurePoses();
+  if (actions.hidden) setCustomMode(false);
+  else {
+    updateActions();
+    ensurePoses();
+  }
 });
 tempo.addEventListener('click', () => {
   advance(performance.now());
   lastTap = undefined;
   intervals.length = 0;
   updateActions();
+});
+window.addEventListener('blur', releaseAllHands);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') releaseAllHands();
 });
 window.addEventListener('mygo:beat-action', event => acceptTap(event.detail));
 window.addEventListener('mygo:stage-tempo', ({detail}) => {
@@ -267,6 +561,6 @@ window.addEventListener('mygo:stage-tempo', ({detail}) => {
   updateActions();
 });
 window.addEventListener('langchange', updateActions);
-window.mygoWotagei = { pose };
+window.mygoWotagei = { pose, freePose };
 updateActions();
 ensurePoses();
