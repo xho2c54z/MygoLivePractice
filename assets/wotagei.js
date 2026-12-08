@@ -8,8 +8,6 @@ const DEPTH = [0, 0, -.08, -.115, -.16, -.215, .025, .025, -.075, -.075, 0, 0];
 
 const toggle = document.querySelector('#wotageiToggle');
 const actions = document.querySelector('#wotageiActions');
-const more = document.querySelector('#wotageiMore');
-const library = document.querySelector('#wotageiLibrary');
 const hint = document.querySelector('#wotageiBpmHint');
 const tempo = document.querySelector('#wotageiTempo');
 const beats = document.querySelector('#wotageiBeats');
@@ -56,13 +54,9 @@ function updateActions() {
   }
   toggle.textContent = ja ? 'ヲタ芸' : '地下艺';
   actions.setAttribute('aria-label', toggle.textContent);
-  const libraryName = ja ? 'すべての技' : '全部技';
-  more.setAttribute('aria-label', libraryName);
-  more.title = libraryName;
-  library.setAttribute('aria-label', libraryName);
-  const hintText = ja ? 'R / U または振りボタンを拍に合わせて3回以上押すと BPM を測れます。' : '跟着节拍按 R / U 或左右挥棒键，至少三次就能测出 BPM。';
+  const hintText = ja ? '振り・指差し・ジャンプを拍に合わせて3回入力すると BPM を測れます。' : '跟着节拍挥棒、指推或按 JUMP，至少三拍就能测出 BPM。';
   if (hint.textContent !== hintText) hint.textContent = hintText;
-  tempo.title = ja ? '振りで BPM 測定・押すとリセット' : '挥棒测 BPM，点此清空';
+  tempo.title = ja ? '振り・指差し・ジャンプで BPM 測定／押すとリセット' : '挥棒、指推或跳跃测 BPM，点此清空';
   tempo.textContent = (bpm === undefined ? '—' : bpm.toFixed(1)) + ' BPM';
   beats.value = active ? active.beats + ' 拍' : '— 拍';
   if (loadFailed) setStatus(ja ? '読込失敗・開き直して再試行' : '动作加载失败，重新打开可重试');
@@ -106,12 +100,6 @@ async function loadPoses() {
     for (const [id, motion] of Object.entries(poses)) {
       motion.turns = id === 'extra-印度舞';
       motion.frames = cleanTracking(motion.frames, motion.turns);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'b';
-      button.dataset.technique = id;
-      button.title = motion.beats + ' 拍';
-      library.append(button);
     }
     const id = requested;
     requested = undefined;
@@ -132,12 +120,6 @@ function ensurePoses() {
   loadFailed = false;
   loading = loadPoses();
   updateActions();
-}
-
-function setLibraryOpen(open) {
-  library.hidden = !open;
-  more.setAttribute('aria-expanded', String(open));
-  if (open) ensurePoses();
 }
 
 function selectTechnique(id) {
@@ -259,16 +241,10 @@ function pose(now, playerX, elevation, playerZ) {
 actions.addEventListener('click', event => {
   const button = event.target.closest('[data-technique]');
   if (!button) return;
-  if (library.contains(button)) {
-    setLibraryOpen(false);
-    more.focus();
-  }
   selectTechnique(button.dataset.technique);
 });
-more.addEventListener('click', () => setLibraryOpen(library.hidden));
 toggle.addEventListener('click', () => {
   actions.hidden = !actions.hidden;
-  if (actions.hidden) setLibraryOpen(false);
   toggle.setAttribute('aria-expanded', String(!actions.hidden));
 });
 tempo.addEventListener('click', () => {
@@ -278,7 +254,7 @@ tempo.addEventListener('click', () => {
   intervals.length = 0;
   updateActions();
 });
-window.addEventListener('mygo:swing', event => acceptTap(event.detail));
+window.addEventListener('mygo:beat-action', event => acceptTap(event.detail));
 window.addEventListener('langchange', updateActions);
 window.mygoWotagei = { pose };
 updateActions();

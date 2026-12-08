@@ -9,7 +9,7 @@
 }
 
 #wotageiActions[hidden] { display: none; }
-#wotageiLibrary[hidden], #wotageiBpmHint[hidden] { display: none; }
+#wotageiBpmHint[hidden] { display: none; }
 
 #wotageiActions {
   display: flex;
@@ -31,28 +31,6 @@
   align-items: center;
   gap: 4px;
 }
-
-#wotageiLibrary {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  align-content: start;
-  gap: 5px;
-  max-height: clamp(54px, 17dvh, 116px);
-  padding: 2px 3px 5px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-}
-
-#wotageiMore[aria-expanded="true"] {
-  color: var(--cy);
-  border-color: var(--cy);
-}
-
-#pad:has(#wotageiLibrary:not([hidden])) { touch-action: manipulation; }
-#pad #big { touch-action: none; }
 
 #wotageiActions .b {
   min-height: 34px;
