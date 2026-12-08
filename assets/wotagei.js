@@ -5,8 +5,6 @@ const TEMPO_HISTORY = 7;
 const HINT_KEY = 'mygo.wotagei.bpm-hint-seen';
 const BODY_SCALE = .59;
 const DEPTH = [0, 0, -.08, -.115, -.16, -.215, .025, .025, -.075, -.075, 0, 0];
-const STANCE = [[-.20, 1.38], [.20, 1.38], [-.10, .93], [.10, .93],
-  [-.14, .49], [.14, .49], [-.19, .05], [.19, .05]];
 
 const toggle = document.querySelector('#wotageiToggle');
 const actions = document.querySelector('#wotageiActions');
@@ -108,6 +106,7 @@ async function loadPoses() {
     for (const [id, motion] of Object.entries(poses)) {
       motion.turns = id === 'extra-印度舞';
       motion.frames = fixArmIdentity(motion.frames, motion.turns);
+      motion.stance = trackStance(motion.frames, motion.turns);
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'b';
@@ -241,12 +240,57 @@ function turnAngle(frames, frame) {
   return Math.acos(Math.max(-1, Math.min(1, width / .32)));
 }
 
-// Keep the same stance throughout each art. The Indian dance pivots it in place.
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const median = values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+function trackStance(frames, turns) {
+  const raw = frames.map((frame, index) => {
+    const angle = turns ? turnAngle(frames, index) : 0;
+    const front = Math.cos(angle);
+    const pair = (a, b) => [frame[a], frame[b]].sort((l, r) => (r[0] - l[0]) * Math.sign(front));
+    const [kneeL, kneeR] = pair(8, 9);
+    const [footL, footR] = pair(10, 11);
+    const ground = Math.max(footL[1], footR[1]);
+    const lateral = point => -point[0] * front;
+    return [ground, (lateral(footL) + lateral(footR)) / 2,
+      lateral(kneeL), lateral(kneeR), ground - kneeL[1], ground - kneeR[1],
+      lateral(footL), lateral(footR), ground - footL[1], ground - footR[1]];
+  });
+  const center = raw[0].map((_, joint) => median(raw.map(frame => frame[joint])));
+  // The median removes one- or two-frame jumps without freezing sustained bends.
+  const filtered = raw.map((frame, index) => frame.map((_, joint) =>
+    median(raw.slice(Math.max(0, index - 2), index + 3).map(row => row[joint]))));
+  const targets = filtered.map((frame, index) => frame.map((value, joint) => {
+    const before = filtered[Math.max(0, index - 1)][joint];
+    const after = filtered[Math.min(filtered.length - 1, index + 1)][joint];
+    return (before + 2 * value + after) / 4;
+  }));
+  for (let i = 1; i < targets.length; i++) {
+    targets[i] = targets[i].map((v, j) => targets[i - 1][j] + clamp(v - targets[i - 1][j], -.065, .065));
+  }
+  const delta = (frame, index, limit) => clamp((frame[index] - center[index]) * BODY_SCALE, -limit, limit);
+  return targets.map(frame => {
+    const hipY = .93 + delta(frame, 0, .19);
+    const hipX = -delta(frame, 1, .20) * .55;
+    const bend = Math.max(0, .93 - hipY);
+    const support = Math.min(frame[8], frame[9]);
+    // Keep the feet on their respective sides. Preserve lift and gradual weight transfer.
+    const foot = (side, xIndex, liftIndex) => [side * .19 + delta(frame, xIndex, .10),
+      .05 + clamp((frame[liftIndex] - support) * BODY_SCALE - .025, 0, .14), 0];
+    return [[hipX - .20, hipY + .45, -.04 * bend], [hipX + .20, hipY + .45, -.04 * bend],
+      [hipX - .10, hipY, -.15 * bend], [hipX + .10, hipY, -.15 * bend],
+      [Math.min(-.045, -.14 + hipX * .45 + delta(frame, 2, .09)), .49 + .30 * (hipY - .93) + delta(frame, 4, .08), -.05 - bend * .65],
+      [Math.max(.045, .14 + hipX * .45 + delta(frame, 3, .09)), .49 + .30 * (hipY - .93) + delta(frame, 5, .08), -.05 - bend * .65],
+      foot(-1, 6, 8), foot(1, 7, 9)];
+  });
+}
+
+// Retarget the cleaned stance and arm tracks; only the Indian dance turns.
 function pose(now, playerX, elevation, playerZ) {
   advance(now);
   if (!active) return null;
 
-  const { frames, beats: length, turns } = active;
+  const { frames, stance, beats: length, turns } = active;
   const frame = elapsedBeats / length * (frames.length - 1);
   const first = frames[Math.floor(frame)];
   const next = frames[Math.ceil(frame)];
@@ -256,9 +300,11 @@ function pose(now, playerX, elevation, playerZ) {
   const yaw = turns ? turnAngle(frames, frame) : 0;
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
-  const [left, right, ...legs] = STANCE.map(([x, y]) => [
-    playerX + x * cos, elevation + y, playerZ - x * sin,
-  ]);
+  const a = stance[Math.floor(frame)], b = stance[Math.ceil(frame)];
+  const [left, right, ...legs] = a.map((point, joint) => {
+    const [x, y, z] = point.map((value, axis) => value + (b[joint][axis] - value) * weight);
+    return [playerX + x * cos + z * sin, elevation + y, playerZ - x * sin + z * cos];
+  });
   const arm = (joint, shoulder, base) => [
     base[0] - (positions[joint][0] - positions[shoulder][0]) * BODY_SCALE,
     base[1] - (positions[joint][1] - positions[shoulder][1]) * BODY_SCALE,
