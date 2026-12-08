@@ -100,13 +100,12 @@ function advance(now) {
 
 async function loadPoses() {
   try {
-    const response = await fetch(new URL('./wotagei-poses.json?v=5', import.meta.url));
+    const response = await fetch(new URL('./wotagei-poses.json?v=7', import.meta.url));
     if (!response.ok) throw new Error('HTTP ' + response.status);
     poses = (await response.json()).techniques;
     for (const [id, motion] of Object.entries(poses)) {
       motion.turns = id === 'extra-印度舞';
-      motion.frames = fixArmIdentity(motion.frames, motion.turns);
-      motion.stance = trackStance(motion.frames, motion.turns);
+      motion.frames = cleanTracking(motion.frames, motion.turns);
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'b';
@@ -184,48 +183,44 @@ function midpoint(a, b) {
   return a.map((value, axis) => (value + b[axis]) * .5);
 }
 
-function distance(a, b) {
-  return Math.hypot(a[0] - b[0], a[1] - b[1]);
-}
+const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const bilateral = [[0,1], [6,7], [2,3], [4,5], [8,9], [10,11]];
 
-// Solve elbow and wrist associations over the whole clip. Crossing hands is
-// allowed: a switch needs shorter anatomical links or better time continuity.
-function fixArmIdentity(frames, turns) {
-  let costs = [0, 0, 0, 0];
-  const history = [];
-  for (const source of frames) {
-    const reverse = !turns && source[0][0] < source[1][0];
-    const shoulders = reverse ? [source[1], source[0]] : source.slice(0, 2);
-    const options = [];
-    const previous = history[history.length - 1]?.options;
-    const back = [];
-    const next = [];
-    for (let state = 0; state < 4; state++) {
-      const elbowSwap = Boolean(state & 1) !== reverse;
-      const wristSwap = Boolean(state & 2) !== reverse;
-      const points = [...shoulders, source[elbowSwap ? 3 : 2], source[elbowSwap ? 2 : 3],
-        source[wristSwap ? 5 : 4], source[wristSwap ? 4 : 5], ...source.slice(6)];
-      const excess = (a, b) => Math.max(0, distance(points[a], points[b]) - .65) ** 2;
-      const shape = 1.7 * (excess(0, 2) + excess(1, 3) + excess(2, 4) + excess(3, 5));
-      let best = Infinity;
-      for (let prior = 0; prior < 4; prior++) {
-        const movement = previous ? [2, 3, 4, 5].reduce((sum, i) =>
-          sum + Math.min(2, distance(points[i], previous[prior][i]) ** 2), 0) : 0;
-        const value = costs[prior] + .85 * movement + (state === prior ? 0 : .06);
-        if (value < best) { best = value; back[state] = prior; }
+// Use both neighbors to identify isolated association errors and point spikes.
+// When the two sides are genuinely crossing, the matched neighbors disagree,
+// so their geometry cannot justify relabeling the current frame.
+function cleanTracking(frames, turns = false) {
+  const clean = frames.map(frame => [...frame]);
+  const protectedFrames = frames.map((_, i) => turns && [i - 1, i, i + 1].some(index =>
+    index >= 0 && index < frames.length && turnAngle(frames, index) > .35));
+  for (let i = 1; i < frames.length - 1; i++) {
+    if (protectedFrames[i]) continue;
+    const before = frames[i - 1], current = frames[i], after = frames[i + 1];
+    for (const [left, right] of bilateral) {
+      if (distance(before[left], after[left]) > .26 || distance(before[right], after[right]) > .26) continue;
+      const direct = distance(current[left], midpoint(before[left], after[left])) +
+        distance(current[right], midpoint(before[right], after[right]));
+      const swapped = distance(current[right], midpoint(before[left], after[left])) +
+        distance(current[left], midpoint(before[right], after[right]));
+      if (direct > .48 && swapped < .24 && swapped < direct * .48) {
+        clean[i][left] = current[right];
+        clean[i][right] = current[left];
       }
-      options.push(points);
-      next.push(best + shape + (state === 0 ? 0 : .075));
     }
-    costs = next;
-    history.push({options, back});
   }
-  let state = costs.indexOf(Math.min(...costs));
-  return history.reverse().map(({options, back}) => {
-    const result = options[state];
-    state = back[state];
-    return result;
-  }).reverse();
+  return clean.map((frame, i) => {
+    if (i === 0 || i === clean.length - 1 || protectedFrames[i]) return frame;
+    const before = clean[i - 1], after = clean[i + 1];
+    return frame.map((point, joint) => {
+      const adjacent = distance(before[joint], after[joint]);
+      const expected = midpoint(before[joint], after[joint]);
+      const gap = distance(point, expected);
+      const threshold = joint < 6 ? .50 : .34;
+      const other = joint ^ 1;
+      const coherent = distance(frame[other], midpoint(before[other], after[other])) < threshold;
+      return coherent && adjacent < .24 && gap > threshold && gap > adjacent * 2.5 ? expected : point;
+    });
+  });
 }
 
 function turnAngle(frames, frame) {
@@ -240,78 +235,25 @@ function turnAngle(frames, frame) {
   return Math.acos(Math.max(-1, Math.min(1, width / .32)));
 }
 
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const median = values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
-
-function trackStance(frames, turns) {
-  const raw = frames.map((frame, index) => {
-    const angle = turns ? turnAngle(frames, index) : 0;
-    const front = Math.cos(angle);
-    const pair = (a, b) => [frame[a], frame[b]].sort((l, r) => (r[0] - l[0]) * Math.sign(front));
-    const [kneeL, kneeR] = pair(8, 9);
-    const [footL, footR] = pair(10, 11);
-    const ground = Math.max(footL[1], footR[1]);
-    const lateral = point => -point[0] * front;
-    return [ground, (lateral(footL) + lateral(footR)) / 2,
-      lateral(kneeL), lateral(kneeR), ground - kneeL[1], ground - kneeR[1],
-      lateral(footL), lateral(footR), ground - footL[1], ground - footR[1]];
-  });
-  const center = raw[0].map((_, joint) => median(raw.map(frame => frame[joint])));
-  // The median removes one- or two-frame jumps without freezing sustained bends.
-  const filtered = raw.map((frame, index) => frame.map((_, joint) =>
-    median(raw.slice(Math.max(0, index - 2), index + 3).map(row => row[joint]))));
-  const targets = filtered.map((frame, index) => frame.map((value, joint) => {
-    const before = filtered[Math.max(0, index - 1)][joint];
-    const after = filtered[Math.min(filtered.length - 1, index + 1)][joint];
-    return (before + 2 * value + after) / 4;
-  }));
-  for (let i = 1; i < targets.length; i++) {
-    targets[i] = targets[i].map((v, j) => targets[i - 1][j] + clamp(v - targets[i - 1][j], -.065, .065));
-  }
-  const delta = (frame, index, limit) => clamp((frame[index] - center[index]) * BODY_SCALE, -limit, limit);
-  return targets.map(frame => {
-    const hipY = .93 + delta(frame, 0, .19);
-    const hipX = -delta(frame, 1, .20) * .55;
-    const bend = Math.max(0, .93 - hipY);
-    const support = Math.min(frame[8], frame[9]);
-    // Keep the feet on their respective sides. Preserve lift and gradual weight transfer.
-    const foot = (side, xIndex, liftIndex) => [side * .19 + delta(frame, xIndex, .10),
-      .05 + clamp((frame[liftIndex] - support) * BODY_SCALE - .025, 0, .14), 0];
-    return [[hipX - .20, hipY + .45, -.04 * bend], [hipX + .20, hipY + .45, -.04 * bend],
-      [hipX - .10, hipY, -.15 * bend], [hipX + .10, hipY, -.15 * bend],
-      [Math.min(-.045, -.14 + hipX * .45 + delta(frame, 2, .09)), .49 + .30 * (hipY - .93) + delta(frame, 4, .08), -.05 - bend * .65],
-      [Math.max(.045, .14 + hipX * .45 + delta(frame, 3, .09)), .49 + .30 * (hipY - .93) + delta(frame, 5, .08), -.05 - bend * .65],
-      foot(-1, 6, 8), foot(1, 7, 9)];
-  });
-}
-
-// Retarget the cleaned stance and arm tracks; only the Indian dance turns.
+// Preserve each joint's projected trajectory. The lower ankle anchors the plane;
+// only the Indian dance uses an estimated yaw to orient the stage rig.
 function pose(now, playerX, elevation, playerZ) {
   advance(now);
   if (!active) return null;
-
-  const { frames, stance, beats: length, turns } = active;
+  const { frames, beats: length, turns } = active;
   const frame = elapsedBeats / length * (frames.length - 1);
-  const first = frames[Math.floor(frame)];
-  const next = frames[Math.ceil(frame)];
+  const first = frames[Math.floor(frame)], next = frames[Math.ceil(frame)];
   const weight = frame % 1;
-  const positions = first.map((point, joint) =>
-    point.map((value, axis) => value + (next[joint][axis] - value) * weight));
+  const points2d = first.map((point, joint) =>
+    point.map((v, axis) => v + (next[joint][axis] - v) * weight));
   const yaw = turns ? turnAngle(frames, frame) : 0;
-  const cos = Math.cos(yaw);
-  const sin = Math.sin(yaw);
-  const a = stance[Math.floor(frame)], b = stance[Math.ceil(frame)];
-  const [left, right, ...legs] = a.map((point, joint) => {
-    const [x, y, z] = point.map((value, axis) => value + (b[joint][axis] - value) * weight);
-    return [playerX + x * cos + z * sin, elevation + y, playerZ - x * sin + z * cos];
-  });
-  const arm = (joint, shoulder, base) => [
-    base[0] - (positions[joint][0] - positions[shoulder][0]) * BODY_SCALE,
-    base[1] - (positions[joint][1] - positions[shoulder][1]) * BODY_SCALE,
-    base[2] + DEPTH[joint] * cos,
-  ];
-  return { points: [left, right, arm(2, 0, left), arm(3, 1, right), arm(4, 0, left), arm(5, 1, right), ...legs],
-    hip: midpoint(legs[0], legs[1]), chest: midpoint(left, right), yaw };
+  const heel = Math.max(points2d[10][1], points2d[11][1]);
+  const points = points2d.map(([x, y], joint) => [
+    playerX - x * BODY_SCALE,
+    elevation + .05 + (heel - y) * BODY_SCALE,
+    playerZ + DEPTH[joint] * Math.cos(yaw) + (joint % 2 ? -.12 : .12) * Math.sin(yaw),
+  ]);
+  return {points, hip: midpoint(points[6], points[7]), chest: midpoint(points[0], points[1]), yaw};
 }
 
 actions.addEventListener('click', event => {
