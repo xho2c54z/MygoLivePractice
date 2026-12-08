@@ -9,6 +9,7 @@
 }
 
 #wotageiActions[hidden] { display: none; }
+#wotageiLibrary[hidden], #wotageiBpmHint[hidden] { display: none; }
 
 #wotageiActions {
   display: flex;
@@ -25,11 +26,33 @@
   touch-action: manipulation;
 }
 
-.wotagei-techniques, .wotagei-tempo {
+.wotagei-techniques {
   display: flex;
   align-items: center;
   gap: 4px;
 }
+
+#wotageiLibrary {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 5px;
+  max-height: clamp(54px, 17dvh, 116px);
+  padding: 2px 3px 5px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+#wotageiMore[aria-expanded="true"] {
+  color: var(--cy);
+  border-color: var(--cy);
+}
+
+#pad:has(#wotageiLibrary:not([hidden])) { touch-action: manipulation; }
+#pad #big { touch-action: none; }
 
 #wotageiActions .b {
   min-height: 34px;
@@ -71,6 +94,21 @@
 #wotageiTempo, #wotageiStatus {
   color: var(--cy);
   font-variant-numeric: tabular-nums;
+}
+
+#wotageiBpmHint {
+  position: absolute;
+  top: 100%;
+  left: 10px;
+  max-width: calc(100vw - 20px);
+  margin: 3px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--cy);
+  border-radius: 9px;
+  background: #1b1530;
+  color: var(--text);
+  font-size: 13px;
+  pointer-events: none;
 }
 
 #wotageiStatus {

@@ -3,12 +3,15 @@ const DEFAULT_BEATS = 32;
 const MIN_INTERVAL = 60_000 / 300;
 const MAX_INTERVAL = 60_000 / 45;
 const TEMPO_HISTORY = 7;
+const HINT_KEY = 'mygo.wotagei.bpm-hint-seen';
 const BODY_SCALE = .59;
 const DEPTH = [0, 0, -.08, -.115, -.16, -.215, .025, .025, -.075, -.075, 0, 0];
 
 const toggle = document.querySelector('#wotageiToggle');
 const actions = document.querySelector('#wotageiActions');
-const buttons = [...actions.querySelectorAll('[data-technique]')];
+const more = document.querySelector('#wotageiMore');
+const library = document.querySelector('#wotageiLibrary');
+const hint = document.querySelector('#wotageiBpmHint');
 const tempo = document.querySelector('#wotageiTempo');
 const beats = document.querySelector('#wotageiBeats');
 const status = document.querySelector('#wotageiStatus');
@@ -29,6 +32,8 @@ let lastUpdate = 0;
 let cycleBeats = DEFAULT_BEATS;
 let lastTap;
 let bpm;
+let hintSeen = false;
+try { hintSeen = localStorage.getItem(HINT_KEY) === '1'; } catch {}
 const intervals = [];
 
 function japanese() {
@@ -36,7 +41,7 @@ function japanese() {
 }
 
 function name(id) {
-  return names[id][japanese() ? 1 : 0];
+  return names[id]?.[japanese() ? 1 : 0] ?? poses[id].label;
 }
 
 function setStatus(message) {
@@ -45,7 +50,7 @@ function setStatus(message) {
 
 function updateActions() {
   const ja = japanese();
-  for (const button of buttons) {
+  for (const button of actions.querySelectorAll('[data-technique]')) {
     const id = button.dataset.technique;
     button.textContent = name(id);
     button.setAttribute('aria-pressed', String(active?.id === id));
@@ -53,10 +58,16 @@ function updateActions() {
   }
   toggle.textContent = ja ? 'ヲタ芸' : '地下艺';
   actions.setAttribute('aria-label', toggle.textContent);
+  const libraryName = ja ? 'すべての技' : '全部技';
+  more.setAttribute('aria-label', libraryName);
+  more.title = libraryName;
+  library.setAttribute('aria-label', libraryName);
+  const hintText = ja ? 'R / U または振りボタンを拍に合わせて3回以上押すと BPM を測れます。' : '跟着节拍按 R / U 或左右挥棒键，至少三次就能测出 BPM。';
+  if (hint.textContent !== hintText) hint.textContent = hintText;
   tempo.title = ja ? '振りで BPM 測定・押すとリセット' : '挥棒测 BPM，点此清空';
   tempo.textContent = (bpm === undefined ? '—' : bpm.toFixed(1)) + ' BPM';
-  if (loadFailed) setStatus(ja ? '読込失敗・技を押して再試行' : '动作加载失败，点技名重试');
-  else if (requested) setStatus(ja ? '読み込み中' : '加载中');
+  if (loadFailed) setStatus(ja ? '読込失敗・開き直して再試行' : '动作加载失败，重新打开可重试');
+  else if (loading) setStatus(ja ? '読み込み中' : '加载中');
   else if (queued) setStatus((ja ? '次 ' : '接 ') + name(queued));
   else if (active) setStatus((ja ? '再生中 ' : '正在打 ') + name(active.id));
   else setStatus('');
@@ -64,6 +75,12 @@ function updateActions() {
 
 function start(id) {
   active = { id, frames: poses[id].frames, beats: cycleBeats };
+  if (bpm === undefined && !hintSeen) {
+    hintSeen = true;
+    try { localStorage.setItem(HINT_KEY, '1'); } catch {}
+    hint.hidden = false;
+    setTimeout(() => { hint.hidden = true; }, 6500);
+  }
 }
 
 function advance(now) {
@@ -84,9 +101,16 @@ function advance(now) {
 
 async function loadPoses() {
   try {
-    const response = await fetch(new URL('./wotagei-poses.json?v=2', import.meta.url));
+    const response = await fetch(new URL('./wotagei-poses.json?v=4', import.meta.url));
     if (!response.ok) throw new Error('HTTP ' + response.status);
     poses = (await response.json()).techniques;
+    for (const id of Object.keys(poses)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'b';
+      button.dataset.technique = id;
+      library.append(button);
+    }
     const id = requested;
     requested = undefined;
     if (id) selectTechnique(id);
@@ -101,12 +125,24 @@ async function loadPoses() {
   }
 }
 
+function ensurePoses() {
+  if (poses || loading) return;
+  loadFailed = false;
+  loading = loadPoses();
+  updateActions();
+}
+
+function setLibraryOpen(open) {
+  library.hidden = !open;
+  more.setAttribute('aria-expanded', String(open));
+  if (open) ensurePoses();
+}
+
 function selectTechnique(id) {
   if (!poses) {
     if (requested) queued = id;
     else requested = id;
-    loadFailed = false;
-    loading ??= loadPoses();
+    ensurePoses();
   } else {
     const now = performance.now();
     advance(now);
@@ -135,6 +171,7 @@ function acceptTap(now) {
       const sorted = [...intervals].sort((a, b) => a - b);
       const period = (sorted[Math.floor(sorted.length / 2)] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2;
       bpm = 60_000 / period;
+      hint.hidden = true;
     }
   }
   updateActions();
@@ -166,11 +203,19 @@ function pose(now, playerX, elevation, playerZ) {
   return { points, hip: midpoint(points[6], points[7]), chest: midpoint(points[0], points[1]) };
 }
 
-for (const button of buttons) {
-  button.addEventListener('click', () => selectTechnique(button.dataset.technique));
-}
+actions.addEventListener('click', event => {
+  const button = event.target.closest('[data-technique]');
+  if (!button) return;
+  if (library.contains(button)) {
+    setLibraryOpen(false);
+    more.focus();
+  }
+  selectTechnique(button.dataset.technique);
+});
+more.addEventListener('click', () => setLibraryOpen(library.hidden));
 toggle.addEventListener('click', () => {
   actions.hidden = !actions.hidden;
+  if (actions.hidden) setLibraryOpen(false);
   toggle.setAttribute('aria-expanded', String(!actions.hidden));
 });
 tempo.addEventListener('click', () => {
