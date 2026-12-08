@@ -1,11 +1,12 @@
 const DEFAULT_BPM = 160;
-const DEFAULT_BEATS = 32;
 const MIN_INTERVAL = 60_000 / 300;
 const MAX_INTERVAL = 60_000 / 45;
 const TEMPO_HISTORY = 7;
 const HINT_KEY = 'mygo.wotagei.bpm-hint-seen';
 const BODY_SCALE = .59;
 const DEPTH = [0, 0, -.08, -.115, -.16, -.215, .025, .025, -.075, -.075, 0, 0];
+const STANCE = [[-.20, 1.38], [.20, 1.38], [-.10, .93], [.10, .93],
+  [-.14, .49], [.14, .49], [-.19, .05], [.19, .05]];
 
 const toggle = document.querySelector('#wotageiToggle');
 const actions = document.querySelector('#wotageiActions');
@@ -29,7 +30,6 @@ let active;
 let queued;
 let elapsedBeats = 0;
 let lastUpdate = 0;
-let cycleBeats = DEFAULT_BEATS;
 let lastTap;
 let bpm;
 let hintSeen = false;
@@ -66,6 +66,7 @@ function updateActions() {
   if (hint.textContent !== hintText) hint.textContent = hintText;
   tempo.title = ja ? '振りで BPM 測定・押すとリセット' : '挥棒测 BPM，点此清空';
   tempo.textContent = (bpm === undefined ? '—' : bpm.toFixed(1)) + ' BPM';
+  beats.value = active ? active.beats + ' 拍' : '— 拍';
   if (loadFailed) setStatus(ja ? '読込失敗・開き直して再試行' : '动作加载失败，重新打开可重试');
   else if (loading) setStatus(ja ? '読み込み中' : '加载中');
   else if (queued) setStatus((ja ? '次 ' : '接 ') + name(queued));
@@ -74,7 +75,7 @@ function updateActions() {
 }
 
 function start(id) {
-  active = { id, frames: poses[id].frames, beats: cycleBeats };
+  active = { id, ...poses[id] };
   if (bpm === undefined && !hintSeen) {
     hintSeen = true;
     try { localStorage.setItem(HINT_KEY, '1'); } catch {}
@@ -101,14 +102,17 @@ function advance(now) {
 
 async function loadPoses() {
   try {
-    const response = await fetch(new URL('./wotagei-poses.json?v=4', import.meta.url));
+    const response = await fetch(new URL('./wotagei-poses.json?v=5', import.meta.url));
     if (!response.ok) throw new Error('HTTP ' + response.status);
     poses = (await response.json()).techniques;
-    for (const id of Object.keys(poses)) {
+    for (const [id, motion] of Object.entries(poses)) {
+      motion.turns = id === 'extra-印度舞';
+      motion.frames = fixArmIdentity(motion.frames, motion.turns);
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'b';
       button.dataset.technique = id;
+      button.title = motion.beats + ' 拍';
       library.append(button);
     }
     const id = requested;
@@ -181,26 +185,87 @@ function midpoint(a, b) {
   return a.map((value, axis) => (value + b[axis]) * .5);
 }
 
-// COCO image coordinates are front-facing and y-down. Map to the player
-// facing the stage and ground the lower ankle. Depth is a fixed rig offset.
+function distance(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+// Solve elbow and wrist associations over the whole clip. Crossing hands is
+// allowed: a switch needs shorter anatomical links or better time continuity.
+function fixArmIdentity(frames, turns) {
+  let costs = [0, 0, 0, 0];
+  const history = [];
+  for (const source of frames) {
+    const reverse = !turns && source[0][0] < source[1][0];
+    const shoulders = reverse ? [source[1], source[0]] : source.slice(0, 2);
+    const options = [];
+    const previous = history[history.length - 1]?.options;
+    const back = [];
+    const next = [];
+    for (let state = 0; state < 4; state++) {
+      const elbowSwap = Boolean(state & 1) !== reverse;
+      const wristSwap = Boolean(state & 2) !== reverse;
+      const points = [...shoulders, source[elbowSwap ? 3 : 2], source[elbowSwap ? 2 : 3],
+        source[wristSwap ? 5 : 4], source[wristSwap ? 4 : 5], ...source.slice(6)];
+      const excess = (a, b) => Math.max(0, distance(points[a], points[b]) - .65) ** 2;
+      const shape = 1.7 * (excess(0, 2) + excess(1, 3) + excess(2, 4) + excess(3, 5));
+      let best = Infinity;
+      for (let prior = 0; prior < 4; prior++) {
+        const movement = previous ? [2, 3, 4, 5].reduce((sum, i) =>
+          sum + Math.min(2, distance(points[i], previous[prior][i]) ** 2), 0) : 0;
+        const value = costs[prior] + .85 * movement + (state === prior ? 0 : .06);
+        if (value < best) { best = value; back[state] = prior; }
+      }
+      options.push(points);
+      next.push(best + shape + (state === 0 ? 0 : .075));
+    }
+    costs = next;
+    history.push({options, back});
+  }
+  let state = costs.indexOf(Math.min(...costs));
+  return history.reverse().map(({options, back}) => {
+    const result = options[state];
+    state = back[state];
+    return result;
+  }).reverse();
+}
+
+function turnAngle(frames, frame) {
+  const aperture = (index) => {
+    const joints = frames[Math.min(frames.length - 1, Math.max(0, index))];
+    return (joints[0][0] - joints[1][0]) * .65 + (joints[6][0] - joints[7][0]) * .35;
+  };
+  const index = Math.floor(frame);
+  const weight = frame - index;
+  const facing = offset => (aperture(offset - 1) + 2 * aperture(offset) + aperture(offset + 1)) / 4;
+  const width = facing(index) * (1 - weight) + facing(index + 1) * weight;
+  return Math.acos(Math.max(-1, Math.min(1, width / .32)));
+}
+
+// Keep the same stance throughout each art. The Indian dance pivots it in place.
 function pose(now, playerX, elevation, playerZ) {
   advance(now);
   if (!active) return null;
 
-  const { frames, beats: length } = active;
+  const { frames, beats: length, turns } = active;
   const frame = elapsedBeats / length * (frames.length - 1);
   const first = frames[Math.floor(frame)];
   const next = frames[Math.ceil(frame)];
   const weight = frame % 1;
   const positions = first.map((point, joint) =>
     point.map((value, axis) => value + (next[joint][axis] - value) * weight));
-  const heel = Math.max(positions[10][1], positions[11][1]);
-  const points = positions.map(([x, y], joint) => [
-    playerX - x * BODY_SCALE,
-    elevation + .05 + (heel - y) * BODY_SCALE,
-    playerZ + DEPTH[joint],
+  const yaw = turns ? turnAngle(frames, frame) : 0;
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const [left, right, ...legs] = STANCE.map(([x, y]) => [
+    playerX + x * cos, elevation + y, playerZ - x * sin,
   ]);
-  return { points, hip: midpoint(points[6], points[7]), chest: midpoint(points[0], points[1]) };
+  const arm = (joint, shoulder, base) => [
+    base[0] - (positions[joint][0] - positions[shoulder][0]) * BODY_SCALE,
+    base[1] - (positions[joint][1] - positions[shoulder][1]) * BODY_SCALE,
+    base[2] + DEPTH[joint] * cos,
+  ];
+  return { points: [left, right, arm(2, 0, left), arm(3, 1, right), arm(4, 0, left), arm(5, 1, right), ...legs],
+    hip: midpoint(legs[0], legs[1]), chest: midpoint(left, right), yaw };
 }
 
 actions.addEventListener('click', event => {
@@ -225,12 +290,7 @@ tempo.addEventListener('click', () => {
   intervals.length = 0;
   updateActions();
 });
-beats.addEventListener('change', () => {
-  cycleBeats = beats.value === '' ? DEFAULT_BEATS : Math.round(Math.max(1, Math.min(128, beats.valueAsNumber)));
-  beats.value = cycleBeats;
-});
 window.addEventListener('mygo:swing', event => acceptTap(event.detail));
 window.addEventListener('langchange', updateActions);
 window.mygoWotagei = { pose };
-beats.value = DEFAULT_BEATS;
 updateActions();
