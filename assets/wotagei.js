@@ -1,4 +1,3 @@
-const DEFAULT_BPM = 160;
 const MIN_INTERVAL = 60_000 / 300;
 const MAX_INTERVAL = 60_000 / 45;
 const TEMPO_HISTORY = 7;
@@ -27,7 +26,9 @@ let queued;
 let elapsedBeats = 0;
 let lastUpdate = 0;
 let lastTap;
-let bpm;
+const stageTempo = window.mygoStageTempo;
+let bpm = stageTempo.read();
+let tempoEntered = false;
 let hintSeen = false;
 try { hintSeen = localStorage.getItem(HINT_KEY) === '1'; } catch {}
 const intervals = [];
@@ -56,8 +57,8 @@ function updateActions() {
   actions.setAttribute('aria-label', toggle.textContent);
   const hintText = ja ? '振り・指差し・ジャンプを拍に合わせて3回入力すると BPM を測れます。' : '跟着节拍挥棒、指推或按 JUMP，至少三拍就能测出 BPM。';
   if (hint.textContent !== hintText) hint.textContent = hintText;
-  tempo.title = ja ? '振り・指差し・ジャンプで BPM 測定／押すとリセット' : '挥棒、指推或跳跃测 BPM，点此清空';
-  tempo.textContent = (bpm === undefined ? '—' : bpm.toFixed(1)) + ' BPM';
+  tempo.title = ja ? '振り・指差し・ジャンプで BPM 測定／押すとリセット' : '挥棒、指推或跳跃测 BPM，点此清空打拍记录';
+  tempo.textContent = bpm + ' BPM';
   beats.value = active ? active.beats + ' 拍' : '— 拍';
   if (loadFailed) setStatus(ja ? '読込失敗・開き直して再試行' : '动作加载失败，重新打开可重试');
   else if (loading) setStatus(ja ? '読み込み中' : '加载中');
@@ -68,7 +69,7 @@ function updateActions() {
 
 function start(id) {
   active = { id, ...poses[id] };
-  if (bpm === undefined && !hintSeen) {
+  if (!tempoEntered && !hintSeen) {
     hintSeen = true;
     try { localStorage.setItem(HINT_KEY, '1'); } catch {}
     hint.hidden = false;
@@ -78,7 +79,7 @@ function start(id) {
 
 function advance(now) {
   if (!active || now <= lastUpdate) return;
-  elapsedBeats += (now - lastUpdate) * (bpm ?? DEFAULT_BPM) / 60_000;
+  elapsedBeats += (now - lastUpdate) * bpm / 60_000;
   lastUpdate = now;
   if (elapsedBeats < active.beats) return;
 
@@ -154,8 +155,7 @@ function acceptTap(now) {
     if (intervals.length >= 2) {
       const sorted = [...intervals].sort((a, b) => a - b);
       const period = (sorted[Math.floor(sorted.length / 2)] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2;
-      bpm = 60_000 / period;
-      hint.hidden = true;
+      stageTempo.setFromBeat(60_000 / period);
     }
   }
   updateActions();
@@ -250,11 +250,21 @@ toggle.addEventListener('click', () => {
 tempo.addEventListener('click', () => {
   advance(performance.now());
   lastTap = undefined;
-  bpm = undefined;
   intervals.length = 0;
   updateActions();
 });
 window.addEventListener('mygo:beat-action', event => acceptTap(event.detail));
+window.addEventListener('mygo:stage-tempo', ({detail}) => {
+  advance(detail.now);
+  bpm = detail.value;
+  tempoEntered = true;
+  hint.hidden = true;
+  if (detail.source !== 'beat') {
+    lastTap = undefined;
+    intervals.length = 0;
+  }
+  updateActions();
+});
 window.addEventListener('langchange', updateActions);
 window.mygoWotagei = { pose };
 updateActions();
